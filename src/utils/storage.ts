@@ -1,0 +1,152 @@
+import {
+  PlayerSettings,
+  PlaylistAccount,
+  PlaylistLibraryData,
+  WatchHistoryItem,
+} from '../types/iptv';
+
+const KEYS = {
+  accounts: 'coyb_iptv_accounts_v1',
+  activeId: 'coyb_iptv_active_playlist_v1',
+  favorites: 'coyb_iptv_favorites_v1',
+  history: 'coyb_iptv_history_v1',
+  settings: 'coyb_iptv_settings_v1',
+};
+
+export const DEFAULT_SETTINGS: PlayerSettings = {
+  aspectRatio: 'contain',
+  useStreamProxy: false,
+  xtreamLiveFormat: 'm3u8',
+  autoPlayNextEpisode: true,
+  showAdultCategories: false,
+  parentalPin: '0000',
+  timeFormat: '12h',
+};
+
+export function loadAccounts(): PlaylistAccount[] {
+  try {
+    const raw = localStorage.getItem(KEYS.accounts);
+    return raw ? (JSON.parse(raw) as PlaylistAccount[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAccounts(accounts: PlaylistAccount[]): void {
+  localStorage.setItem(KEYS.accounts, JSON.stringify(accounts));
+}
+
+export function loadActivePlaylistId(): string | null {
+  return localStorage.getItem(KEYS.activeId);
+}
+
+export function saveActivePlaylistId(id: string | null): void {
+  if (id) {
+    localStorage.setItem(KEYS.activeId, id);
+  } else {
+    localStorage.removeItem(KEYS.activeId);
+  }
+}
+
+export function loadFavorites(): string[] {
+  try {
+    const raw = localStorage.getItem(KEYS.favorites);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavorites(ids: string[]): void {
+  localStorage.setItem(KEYS.favorites, JSON.stringify(ids));
+}
+
+export function loadWatchHistory(): WatchHistoryItem[] {
+  try {
+    const raw = localStorage.getItem(KEYS.history);
+    return raw ? (JSON.parse(raw) as WatchHistoryItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWatchHistory(items: WatchHistoryItem[]): void {
+  localStorage.setItem(KEYS.history, JSON.stringify(items.slice(0, 40)));
+}
+
+export function loadSettings(): PlayerSettings {
+  try {
+    const raw = localStorage.getItem(KEYS.settings);
+    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<PlayerSettings>) } : DEFAULT_SETTINGS;
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: PlayerSettings): void {
+  localStorage.setItem(KEYS.settings, JSON.stringify(settings));
+}
+
+// IndexedDB cache for large channel/VOD/series libraries (supports 50,000+ channels)
+const DB_NAME = 'coyb_iptv_cache';
+const STORE_NAME = 'libraries';
+
+function openCacheDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'playlistId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveLibraryCache(library: PlaylistLibraryData): Promise<void> {
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(library);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore IDB failures in private browsing modes
+  }
+}
+
+export async function loadLibraryCache(playlistId: string): Promise<PlaylistLibraryData | null> {
+  try {
+    const db = await openCacheDb();
+    const result = await new Promise<PlaylistLibraryData | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(playlistId);
+      req.onsuccess = () => resolve((req.result as PlaylistLibraryData) || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteLibraryCache(playlistId: string): Promise<void> {
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(playlistId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Coyb IPTV",
+  "description": "Stream Live TV, Movies, and Series via Xtream Codes API and M3U playlists in an IBO Pro-inspired media player.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

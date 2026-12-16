@@ -11,8 +11,9 @@ function parseExtinfAttributes(header: string): Record<string, string> {
 }
 
 function isAdultGroup(groupName: string): boolean {
-  const lower = groupName.toLowerCase();
-  return /\b(adult|xxx|18\+|porn|erotic)\b/.test(lower);
+  return /(?:^|[\s|:/[\]()_.,-])(adults?|xxx|18\+|\+18|porn|erotic|nsfw|x-rated|for\s+adults|brazzers|hustler|penthouse|dorcel|redlight|hentai)(?:$|[\s|:/[\]()_.,-])/i.test(
+    groupName
+  );
 }
 
 function isVodEntry(url: string, groupName: string): boolean {
@@ -44,12 +45,19 @@ export function parseM3uPlaylist(playlistId: string, rawContent: string): Playli
 
   let fallbackGroup = 'Uncategorized';
   let channelCounter = 1;
+  let epgUrl: string | undefined;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
 
     if (line.startsWith('#EXTM3U')) {
+      const headerAttrs = parseExtinfAttributes(line.slice(7));
+      const foundEpg =
+        headerAttrs['url-tvg'] || headerAttrs['x-tvg-url'] || headerAttrs['tvg-url'];
+      if (foundEpg) {
+        epgUrl = foundEpg.split(',')[0].trim();
+      }
       continue;
     }
 
@@ -93,7 +101,7 @@ export function parseM3uPlaylist(playlistId: string, rawContent: string): Playli
         group: fallbackGroup || 'General',
       };
       const catId = `m3u-${meta.group.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-      const adult = isAdultGroup(meta.group);
+      const adult = isAdultGroup(meta.group) || isAdultGroup(meta.title);
 
       if (isVodEntry(line, meta.group)) {
         const movieId = `${playlistId}-vod-${movies.length + 1}`;
@@ -145,6 +153,7 @@ export function parseM3uPlaylist(playlistId: string, rawContent: string): Playli
 
   return {
     playlistId,
+    epgUrl,
     liveCategories,
     liveChannels,
     movieCategories,

@@ -3,8 +3,16 @@ export type PlaylistSourceType = 'xtream' | 'm3u' | 'demo';
 export type AppSection =
   | 'home'
   | 'live'
+  | 'sports'
   | 'movies'
   | 'series'
+  | 'classics'
+  | 'uk-players'
+  | 'british-comedy'
+  | 'music'
+  | 'games'
+  | 'subtitles'
+  | 'adult'
   | 'playlists'
   | 'favorites'
   | 'settings'
@@ -28,6 +36,7 @@ export interface PlaylistAccount {
   username?: string;
   password?: string;
   m3uUrl?: string;
+  epgUrl?: string;
   userInfo?: XtreamUserInfo;
   addedAt: number;
   lastSyncedAt: number;
@@ -73,6 +82,7 @@ export interface VodMovie {
   director?: string;
   genre?: string;
   duration?: string;
+  youtubeTrailer?: string;
   containerExtension?: string;
   isAdult?: boolean;
 }
@@ -100,6 +110,7 @@ export interface SeriesShow {
   plot?: string;
   genre?: string;
   cast?: string;
+  youtubeTrailer?: string;
   seasons?: Record<string, SeriesEpisode[]>;
   isAdult?: boolean;
 }
@@ -116,6 +127,7 @@ export interface EpgListing {
 
 export interface PlaylistLibraryData {
   playlistId: string;
+  epgUrl?: string;
   liveCategories: CategoryItem[];
   liveChannels: LiveChannel[];
   movieCategories: CategoryItem[];
@@ -132,6 +144,9 @@ export interface PlayerSettings {
   showAdultCategories: boolean;
   parentalPin: string;
   timeFormat: '12h' | '24h';
+  preferredLanguage: string;
+  preferredCountry: string;
+  subtitleFontSize: 'small' | 'medium' | 'large';
 }
 
 export interface WatchHistoryItem {
@@ -158,3 +173,84 @@ export interface ActiveMediaPlayback {
   channelIndex?: number;
   onNextEpisode?: () => void;
 }
+
+export interface SportsBroadcastInfo {
+  channel: string;
+  country: string;
+  source: 'live-feed' | 'rights-guide';
+}
+
+export interface SportsEventItem {
+  id: string;
+  sport: 'football' | 'boxing' | 'mma' | 'nfl' | 'nba' | 'nhl';
+  league: string;
+  title: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  homeScore?: string;
+  awayScore?: string;
+  status: 'live' | 'upcoming' | 'finished';
+  statusText: string;
+  startTimeIso: string;
+  venue?: string;
+  eventCountry?: string;
+  broadcasts: SportsBroadcastInfo[];
+}
+
+export interface RetroGameCatalogItem {
+  identifier: string;
+  title: string;
+  system: string;
+  systemLabel: string;
+  core: string;
+  year?: string;
+  downloads: number;
+  thumbnail: string;
+  collection: string;
+}
+
+export interface ResolvedRomPayload {
+  identifier: string;
+  title: string;
+  core: string;
+  systemLabel: string;
+  fileName: string;
+  fileSize: number;
+  romUrl: string;
+}
+
+export interface PairedControllerInfo {
+  controllerId: string;
+  player: number;
+  deviceName: string;
+}
+
+export interface SubtitleCue {
+  id: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface SubtitleTrackOption {
+  id: string;
+  lang: string;
+  langLabel: string;
+  fileName: string;
+  releaseFormat?: string;
+  fps?: number;
+  downloadUrl: string;
+}
+
+export interface ActiveSubtitleTrack {
+  id: string;
+  title: string;
+  langLabel: string;
+  fileName: string;
+  cues: SubtitleCue[];
+  offsetSec: number;
+  fpsScale: number;
+}
+
+
+

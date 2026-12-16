@@ -1,4 +1,4 @@
-import { PlaylistAccount, PlaylistLibraryData } from '../types/iptv';
+import { EpgListing, PlaylistAccount, PlaylistLibraryData } from '../types/iptv';
 
 export const DEMO_PLAYLIST_ID = 'coyb-public-demo';
 
@@ -59,6 +59,7 @@ export function buildPublicDemoPlaylist(): {
       genre: 'Sci-Fi · Short Film',
       director: 'Ian Hubert',
       cast: 'Derek de Lint, Sergio Hasselbaink, Rogier Schippers',
+      youtubeTrailer: 'R6MlUcmOul8',
       plot: 'In a near-future Amsterdam, a group of warriors and scientists gather at the Oude Kerk to stage a desperate technological experiment against towering biomechanical forces.',
     },
     {
@@ -74,6 +75,7 @@ export function buildPublicDemoPlaylist(): {
       genre: 'Animation · Comedy',
       director: 'Sacha Goedegebure',
       cast: 'Blender Institute',
+      youtubeTrailer: 'aqz-KE-bpKQ',
       plot: 'A gentle giant rabbit living in a sunlit alpine meadow faces off against a trio of mischievous forest rodents after they ruin his peaceful morning.',
     },
     {
@@ -89,6 +91,7 @@ export function buildPublicDemoPlaylist(): {
       genre: 'Fantasy · Adventure',
       director: 'Colin Levy',
       cast: 'Halina Reijn, Thom Hoffman',
+      youtubeTrailer: 'eRsGyueVLvQ',
       plot: 'A lone wanderer crosses treacherous mountain peaks and ancient ruins in search of a young dragon she once befriended in the city of Ishtar.',
     },
   ];
@@ -104,6 +107,7 @@ export function buildPublicDemoPlaylist(): {
       year: '2008–2012',
       genre: 'Sci-Fi · Fantasy · Animation',
       cast: 'Blender Foundation',
+      youtubeTrailer: 'R6MlUcmOul8',
       plot: 'Landmark open-source cinema productions showcasing cutting-edge visual effects, character animation, and storytelling.',
       seasons: {
         '1': [
@@ -175,4 +179,60 @@ export function buildPublicDemoPlaylist(): {
   };
 
   return { account, library };
+}
+
+const DEMO_EPG_SHOWS: Record<string, Array<{ title: string; desc: string }>> = {
+  'demo-live-1': [
+    { title: 'Mux 4K Adaptive Bitrate Feed', desc: 'Continuous multi-bitrate HLS broadcast showcase.' },
+    { title: 'Ultra-HD Mastering Showcase', desc: 'Live adaptive streaming diagnostics and reference video.' },
+    { title: 'Nightly Broadcast Reference Loop', desc: 'High-frame-rate encoding and playback feed.' },
+    { title: 'Early Morning Stream Check', desc: 'Continuous open-standard HLS reference stream.' },
+  ],
+  'demo-live-2': [
+    { title: 'Tears of Steel — Feature Stream', desc: 'Blender Foundation sci-fi cinema stream in adaptive HLS.' },
+    { title: 'Open Cinema Behind the Scenes', desc: 'VFX breakdowns and studio camera reels.' },
+    { title: 'Sci-Fi Short Anthology', desc: 'Curated open-source science fiction shorts.' },
+    { title: 'Late Night Open Film Showcase', desc: 'Independent digital cinema broadcast.' },
+  ],
+  'demo-live-3': [
+    { title: 'BipBop Audio/Video Sync Feed', desc: 'Reference HLS fMP4 broadcast stream.' },
+    { title: 'Multi-Track Audio Test Hour', desc: 'Adaptive bitrate switching demonstration.' },
+    { title: 'Live Studio Signal Block', desc: 'Continuous low-latency transport feed.' },
+    { title: 'Morning Signal Calibration', desc: 'Standard fMP4 HLS reference program.' },
+  ],
+  'demo-live-4': [
+    { title: '4K Dolby Vision & Atmos Showcase', desc: 'High-dynamic-range broadcast demonstration.' },
+    { title: 'Cinema Soundstage Feature', desc: 'Spatial audio and ultra-HD picture showcase.' },
+    { title: 'Evening HDR Highlights', desc: 'Reference mastering showcase.' },
+    { title: 'Overnight 4K Showcase', desc: 'Continuous ultra-HD broadcast test.' },
+  ],
+};
+
+// Generates a live up-to-date schedule anchored to the user's current local hour
+export function getDemoChannelEpg(channelId: string): EpgListing[] {
+  const shows = DEMO_EPG_SHOWS[channelId] || DEMO_EPG_SHOWS['demo-live-1'];
+  const now = new Date();
+  const baseHourMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    now.getHours(),
+    0,
+    0,
+    0
+  ).getTime();
+
+  return shows.map((s, idx) => {
+    const startSec = Math.floor((baseHourMs + idx * 3600_000) / 1000);
+    const stopSec = startSec + 3600;
+    return {
+      id: `${channelId}-epg-${startSec}`,
+      title: s.title,
+      description: s.desc,
+      start: new Date(startSec * 1000).toISOString(),
+      end: new Date(stopSec * 1000).toISOString(),
+      startTimestamp: startSec,
+      stopTimestamp: stopSec,
+    };
+  });
 }

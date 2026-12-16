@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import JSZip from 'jszip';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -20,10 +21,14 @@ export const AppBuilderView: React.FC = () => {
   const [appName, setAppName] = useState('Coyb IPTV');
   const [packageId, setPackageId] = useState('com.coybiptv.player');
   const [hostedUrl, setHostedUrl] = useState(() => {
-    if (typeof window !== 'undefined' && window.location.origin.startsWith('https://')) {
-      return window.location.origin.includes('-dev-')
-        ? DEFAULT_SHARED_URL
-        : window.location.origin;
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('coyb_deployed_url');
+      if (stored && stored.startsWith('https://')) return stored;
+      if (window.location.origin.startsWith('https://')) {
+        return window.location.origin.includes('-dev-')
+          ? DEFAULT_SHARED_URL
+          : window.location.origin;
+      }
     }
     return DEFAULT_SHARED_URL;
   });
@@ -37,7 +42,32 @@ export const AppBuilderView: React.FC = () => {
     message: string;
   } | null>(null);
 
+  const isAiStudioUrl = useMemo(() => {
+    const raw = hostedUrl.trim().toLowerCase();
+    return (
+      raw.includes('.run.app') ||
+      raw.includes('ais-pre-') ||
+      raw.includes('ais-dev-')
+    );
+  }, [hostedUrl]);
+
+  const handleUrlChange = (val: string) => {
+    setHostedUrl(val);
+    setPwaCheckResult(null);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('coyb_deployed_url', val.trim());
+    }
+  };
+
   const handleCheckPwaUrl = async () => {
+    if (isAiStudioUrl) {
+      setPwaCheckResult({
+        ok: false,
+        message:
+          'AI Studio preview links block external automated scans (403 Forbidden). Enter your live Render URL (e.g. https://your-app.onrender.com) above to scan!',
+      });
+      return;
+    }
     setCheckingPwa(true);
     setPwaCheckResult(null);
     try {
@@ -253,15 +283,24 @@ How to get a Fire TV / Android TV Downloader App Code:
               </button>
             </div>
             <input
+              id="public-deployed-url-input"
               type="url"
               value={hostedUrl}
-              onChange={(e) => {
-                setHostedUrl(e.target.value);
-                setPwaCheckResult(null);
-              }}
-              placeholder={DEFAULT_SHARED_URL}
-              className="w-full rounded-lg border border-white/15 bg-[#090D16] px-3.5 py-2.5 font-mono text-xs text-white focus:border-blue-500 focus:outline-none"
+              onChange={(e) => handleUrlChange(e.target.value)}
+              placeholder="https://your-service.onrender.com"
+              className="w-full rounded-lg border border-white/15 bg-[#090D16] px-3.5 py-2.5 font-mono text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
+            {isAiStudioUrl && (
+              <div className="mt-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>Do NOT use this .run.app link in PWABuilder</span>
+                </div>
+                <p className="mt-1 text-slate-300 leading-relaxed">
+                  Google blocks <span className="font-mono text-amber-200">ais-pre-...run.app</span> with <strong>403 Forbidden</strong>. Instead: open your <strong>Render Dashboard</strong>, copy your live <span className="font-mono text-amber-200">https://your-app.onrender.com</span> link, and paste it into the box above (or open App &amp; APK Builder directly on your Render site).
+                </p>
+              </div>
+            )}
             {pwaCheckResult && (
               <p
                 className={`mt-1.5 text-xs ${
@@ -386,15 +425,35 @@ How to get a Fire TV / Android TV Downloader App Code:
             </div>
 
             <div className="mt-4 flex flex-wrap gap-3">
-              <a
-                href={pwabuilderUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
-              >
-                <ExternalLink className="h-4 w-4" />
-                <span>Generate .APK with PWABuilder</span>
-              </a>
+              {isAiStudioUrl ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const input = document.getElementById('public-deployed-url-input') as HTMLInputElement | null;
+                    input?.focus();
+                    input?.select();
+                    setPwaCheckResult({
+                      ok: false,
+                      message:
+                        'Stopped before opening PWABuilder: AI Studio links (.run.app) always fail with 403 Forbidden. Paste your https://your-app.onrender.com link above first, OR open your Render link directly in a new tab and click App & APK Builder there.',
+                    });
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-500 whitespace-nowrap transition-colors"
+                >
+                  <AlertTriangle className="h-4 w-4" />
+                  <span>Paste Your Render URL Above First</span>
+                </button>
+              ) : (
+                <a
+                  href={pwabuilderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 whitespace-nowrap transition-colors"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  <span>Generate .APK with PWABuilder</span>
+                </a>
+              )}
 
               <button
                 type="button"

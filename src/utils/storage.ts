@@ -21,6 +21,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   showAdultCategories: false,
   parentalPin: '0000',
   timeFormat: '12h',
+  preferredLanguage: 'all',
+  preferredCountry: 'all',
+  subtitleFontSize: 'medium',
 };
 
 export function loadAccounts(): PlaylistAccount[] {
@@ -77,7 +80,13 @@ export function saveWatchHistory(items: WatchHistoryItem[]): void {
 export function loadSettings(): PlayerSettings {
   try {
     const raw = localStorage.getItem(KEYS.settings);
-    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<PlayerSettings>) } : DEFAULT_SETTINGS;
+    if (!raw) return DEFAULT_SETTINGS;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...(JSON.parse(raw) as Partial<PlayerSettings>),
+      // Always start locked on page load to protect under-18s
+      showAdultCategories: false,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -149,4 +158,63 @@ export async function deleteLibraryCache(playlistId: string): Promise<void> {
   } catch {
     // Ignore
   }
+}
+
+export async function getLibraryCacheCount(): Promise<number> {
+  try {
+    const db = await openCacheDb();
+    const count = await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+export async function clearAllLibraryCaches(): Promise<number> {
+  const prevCount = await getLibraryCacheCount();
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore
+  }
+  return prevCount;
+}
+
+export async function clearAllAppCaches(): Promise<{
+  librariesCleared: number;
+  browserCachesCleared: number;
+}> {
+  const librariesCleared = await clearAllLibraryCaches();
+  let browserCachesCleared = 0;
+
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const cacheKeys = await window.caches.keys();
+      await Promise.all(cacheKeys.map((k) => window.caches.delete(k)));
+      browserCachesCleared = cacheKeys.length;
+    }
+  } catch {
+    // Ignore CacheStorage restrictions
+  }
+
+  try {
+    await fetch('/api/cache/clear', { method: 'POST' });
+  } catch {
+    // Ignore offline server cache clear failure
+  }
+
+  return { librariesCleared, browserCachesCleared };
 }

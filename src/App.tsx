@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActiveMediaPlayback,
+  ActiveSubtitleTrack,
   AppSection,
   LiveChannel,
   PlayerSettings,
@@ -12,6 +13,7 @@ import {
   WatchHistoryItem,
 } from './types/iptv';
 import {
+  clearAllAppCaches,
   deleteLibraryCache,
   loadAccounts,
   loadActivePlaylistId,
@@ -39,9 +41,24 @@ import { FavoritesView } from './components/FavoritesView';
 import { SettingsView } from './components/SettingsView';
 import { VideoPlayer } from './components/VideoPlayer';
 import { AppBuilderView } from './components/AppBuilderView';
+import { MusicView } from './components/MusicView';
+import { LiveSportsView } from './components/LiveSportsView';
+import { AdultSectionView } from './components/AdultSectionView';
+import { GamesView } from './components/GamesView';
+import { MobileGamepadView } from './components/MobileGamepadView';
+import { SubtitlesView } from './components/SubtitlesView';
+import { ClassicsView } from './components/ClassicsView';
+import { BritishComedyView } from './components/BritishComedyView';
+import { UkPlayersView } from './components/UkPlayersView';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 
 export default function App() {
+  const [controllerRoom, setControllerRoom] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('controller');
+    const clean = (raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    return clean.length >= 4 ? clean : null;
+  });
   const [section, setSection] = useState<AppSection>('home');
   const [playlists, setPlaylists] = useState<PlaylistAccount[]>(() => loadAccounts());
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(() =>
@@ -51,9 +68,11 @@ export default function App() {
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => loadWatchHistory());
   const [settings, setSettings] = useState<PlayerSettings>(() => loadSettings());
+  const [adultUnlocked, setAdultUnlocked] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [theaterMedia, setTheaterMedia] = useState<ActiveMediaPlayback | null>(null);
+  const [activeSubtitle, setActiveSubtitle] = useState<ActiveSubtitleTrack | null>(null);
   const isOnline = useOnlineStatus();
 
   const activePlaylist =
@@ -116,8 +135,33 @@ export default function App() {
 
   const handleUpdateSettings = useCallback((next: PlayerSettings) => {
     setSettings(next);
-    saveSettings(next);
+    if (!next.showAdultCategories) {
+      setAdultUnlocked(false);
+    }
+    saveSettings({ ...next, showAdultCategories: false });
   }, []);
+
+  const handleChangeLanguage = useCallback(
+    (languageCode: string) => {
+      setSettings((prev) => {
+        const next = { ...prev, preferredLanguage: languageCode };
+        saveSettings({ ...next, showAdultCategories: false });
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleChangeCountry = useCallback(
+    (countryCode: string) => {
+      setSettings((prev) => {
+        const next = { ...prev, preferredCountry: countryCode };
+        saveSettings({ ...next, showAdultCategories: false });
+        return next;
+      });
+    },
+    []
+  );
 
   const persistNewPlaylist = useCallback(
     async (account: PlaylistAccount, libData: PlaylistLibraryData) => {
@@ -162,6 +206,7 @@ export default function App() {
         serverUrl: payload.serverUrl,
         username: payload.username,
         password: payload.password,
+        epgUrl: libData.epgUrl,
         userInfo,
         addedAt: Date.now(),
         lastSyncedAt: Date.now(),
@@ -183,7 +228,7 @@ export default function App() {
     }
   };
 
-  const handleAddM3uUrl = useCallback(async (payload: { name: string; url: string }) => {
+  const handleAddM3uUrl = useCallback(async (payload: { name: string; url: string; epgUrl?: string }) => {
     setIsBusy(true);
     setErrorMessage(null);
     try {
@@ -203,11 +248,17 @@ export default function App() {
         throw new Error('No playable stream URLs were found in this M3U playlist.');
       }
 
+      const resolvedEpgUrl = payload.epgUrl || libData.epgUrl;
+      if (resolvedEpgUrl) {
+        libData.epgUrl = resolvedEpgUrl;
+      }
+
       const account: PlaylistAccount = {
         id,
         name: payload.name,
         type: 'm3u',
         m3uUrl: payload.url,
+        epgUrl: resolvedEpgUrl,
         addedAt: Date.now(),
         lastSyncedAt: Date.now(),
         counts: {
@@ -485,6 +536,33 @@ export default function App() {
     handlePlayChannel(nextCh, true, list);
   };
 
+  const handleClearHistory = useCallback(() => {
+    setHistory([]);
+    saveWatchHistory([]);
+  }, []);
+
+  const handleClearCache = useCallback(async () => {
+    const result = await clearAllAppCaches();
+    if (activePlaylist && activePlaylist.type !== 'demo' && navigator.onLine) {
+      handleRefreshPlaylist(activePlaylist.id).catch(() => {});
+    }
+    return result;
+  }, [activePlaylist]);
+
+  if (controllerRoom) {
+    return (
+      <MobileGamepadView
+        roomCode={controllerRoom}
+        onExit={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('controller');
+          window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+          setControllerRoom(null);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <TopBar
@@ -507,6 +585,7 @@ export default function App() {
             favoritesCount={favorites.length}
             history={history}
             settings={settings}
+            adultUnlocked={adultUnlocked}
             isSyncing={isBusy}
             onNavigate={setSection}
             onSelectPlaylist={handleSelectPlaylist}
@@ -515,6 +594,8 @@ export default function App() {
             }
             onLoadDemo={handleLoadDemo}
             onResumeHistory={handleResumeHistory}
+            onChangeLanguage={handleChangeLanguage}
+            onChangeCountry={handleChangeCountry}
           />
         )}
 
@@ -524,7 +605,35 @@ export default function App() {
             library={library}
             favorites={favorites}
             settings={settings}
+            activeSubtitle={activeSubtitle}
+            onUpdateSubtitle={setActiveSubtitle}
+            onChangeLanguage={handleChangeLanguage}
+            onChangeCountry={handleChangeCountry}
             onToggleFavorite={handleToggleFavorite}
+            onPlayChannel={handlePlayChannel}
+            onOpenPlaylists={() => setSection('playlists')}
+            onSaveEpgUrl={(epgUrl) => {
+              if (!activePlaylist) return;
+              setPlaylists((prev) => {
+                const next = prev.map((p) =>
+                  p.id === activePlaylist.id ? { ...p, epgUrl: epgUrl || undefined } : p
+                );
+                saveAccounts(next);
+                return next;
+              });
+              if (library) {
+                const updatedLib = { ...library, epgUrl: epgUrl || undefined };
+                setLibrary(updatedLib);
+                saveLibraryCache(updatedLib);
+              }
+            }}
+          />
+        )}
+
+        {section === 'sports' && (
+          <LiveSportsView
+            library={library}
+            settings={settings}
             onPlayChannel={handlePlayChannel}
             onOpenPlaylists={() => setSection('playlists')}
           />
@@ -536,9 +645,46 @@ export default function App() {
             library={library}
             favorites={favorites}
             settings={settings}
+            onChangeLanguage={handleChangeLanguage}
+            onChangeCountry={handleChangeCountry}
             onToggleFavorite={handleToggleFavorite}
             onPlayMovie={handlePlayMovie}
             onOpenPlaylists={() => setSection('playlists')}
+            onNavigateClassics={() => setSection('classics')}
+          />
+        )}
+
+        {section === 'classics' && (
+          <ClassicsView
+            library={library}
+            favorites={favorites}
+            settings={settings}
+            onToggleFavorite={handleToggleFavorite}
+            onPlayMovie={handlePlayMovie}
+            onNavigateBritishComedy={() => setSection('british-comedy')}
+          />
+        )}
+
+        {section === 'british-comedy' && (
+          <BritishComedyView
+            library={library}
+            favorites={favorites}
+            settings={settings}
+            onToggleFavorite={handleToggleFavorite}
+            onPlayMovie={handlePlayMovie}
+            onNavigateClassics={() => setSection('classics')}
+          />
+        )}
+
+        {section === 'uk-players' && (
+          <UkPlayersView
+            library={library}
+            favorites={favorites}
+            settings={settings}
+            onToggleFavorite={handleToggleFavorite}
+            onPlayMovie={handlePlayMovie}
+            onPlayChannel={handlePlayChannel}
+            onNavigateClassics={() => setSection('classics')}
           />
         )}
 
@@ -548,7 +694,56 @@ export default function App() {
             library={library}
             favorites={favorites}
             settings={settings}
+            onChangeLanguage={handleChangeLanguage}
+            onChangeCountry={handleChangeCountry}
             onToggleFavorite={handleToggleFavorite}
+            onPlayEpisode={handlePlayEpisode}
+            onOpenPlaylists={() => setSection('playlists')}
+          />
+        )}
+
+        {section === 'subtitles' && (
+          <SubtitlesView
+            library={library}
+            history={history}
+            settings={settings}
+            activeSubtitle={activeSubtitle}
+            onUpdateSubtitle={setActiveSubtitle}
+            onUpdateSettings={handleUpdateSettings}
+            onResumeHistory={handleResumeHistory}
+          />
+        )}
+
+        {section === 'music' && (
+          <MusicView
+            library={library}
+            onPlayChannel={(ch, list) => handlePlayChannel(ch, true, list)}
+          />
+        )}
+
+        {section === 'games' && <GamesView />}
+
+        {section === 'adult' && (
+          <AdultSectionView
+            playlist={activePlaylist}
+            library={library}
+            favorites={favorites}
+            settings={settings}
+            isUnlocked={adultUnlocked}
+            onUnlockSuccess={() => setAdultUnlocked(true)}
+            onLockSection={() => {
+              setAdultUnlocked(false);
+              setSettings((prev) => ({ ...prev, showAdultCategories: false }));
+              setSection('home');
+            }}
+            onUpdatePin={(newPin) => {
+              const next = { ...settings, parentalPin: newPin };
+              setSettings(next);
+              saveSettings({ ...next, showAdultCategories: false });
+            }}
+            onToggleFavorite={handleToggleFavorite}
+            onPlayChannel={handlePlayChannel}
+            onPlayMovie={handlePlayMovie}
             onPlayEpisode={handlePlayEpisode}
             onOpenPlaylists={() => setSection('playlists')}
           />
@@ -575,19 +770,21 @@ export default function App() {
             library={library}
             favorites={favorites}
             history={history}
+            showAdult={adultUnlocked || settings.showAdultCategories}
             onToggleFavorite={handleToggleFavorite}
             onPlayHistory={handleResumeHistory}
-            onClearHistory={() => {
-              setHistory([]);
-              saveWatchHistory([]);
-            }}
+            onClearHistory={handleClearHistory}
           />
         )}
 
         {section === 'settings' && (
           <SettingsView
             settings={settings}
+            historyCount={history.length}
             onUpdateSettings={handleUpdateSettings}
+            onOpenAdultSection={() => setSection('adult')}
+            onClearHistory={handleClearHistory}
+            onClearCache={handleClearCache}
           />
         )}
 
@@ -605,6 +802,8 @@ export default function App() {
           media={theaterMedia}
           settings={settings}
           isFullscreenOverlay
+          activeSubtitle={activeSubtitle}
+          onUpdateSubtitle={setActiveSubtitle}
           onClose={() => setTheaterMedia(null)}
           onChannelStep={
             theaterMedia.kind === 'live' && theaterMedia.channelList

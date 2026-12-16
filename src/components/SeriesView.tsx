@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Clapperboard, Heart, Play, RefreshCw, Search, X } from 'lucide-react';
+import { Clapperboard, Film, Globe, Heart, Play, RefreshCw, Search, X } from 'lucide-react';
 import {
   PlayerSettings,
   PlaylistAccount,
@@ -7,14 +7,22 @@ import {
   SeriesEpisode,
   SeriesShow,
 } from '../types/iptv';
-import { fetchXtreamSeriesDetails } from '../utils/xtreamClient';
+import { matchesCountryFilter } from '../utils/countryFilter';
+import { matchesLanguageFilter, SUPPORTED_LANGUAGES } from '../utils/languageFilter';
+import { fetchXtreamSeriesDetails, isAdultLabel } from '../utils/xtreamClient';
+import { CountrySelect } from './CountrySelect';
 import { MediaArtwork } from './MediaArtwork';
+import { InlineTrailerPlayer } from './InlineTrailerPlayer';
+import { TrailerModal } from './TrailerModal';
+import seriesDramaImg from '../assets/images/series_drama_hero_1797231889196.jpg';
 
 interface SeriesViewProps {
   playlist: PlaylistAccount | null;
   library: PlaylistLibraryData | null;
   favorites: string[];
   settings: PlayerSettings;
+  onChangeLanguage: (languageCode: string) => void;
+  onChangeCountry: (countryCode: string) => void;
   onToggleFavorite: (id: string) => void;
   onPlayEpisode: (
     show: SeriesShow,
@@ -29,6 +37,8 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   library,
   favorites,
   settings,
+  onChangeLanguage,
+  onChangeCountry,
   onToggleFavorite,
   onPlayEpisode,
   onOpenPlaylists,
@@ -37,22 +47,54 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [activeShow, setActiveShow] = useState<SeriesShow | null>(null);
+  const [trailerTarget, setTrailerTarget] = useState<{
+    title: string;
+    youtubeTrailer?: string;
+  } | null>(null);
   const [seasonsMap, setSeasonsMap] = useState<Record<string, SeriesEpisode[]>>({});
   const [activeSeason, setActiveSeason] = useState<string>('1');
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
 
+  const languageSeries = useMemo(() => {
+    if (!library) return [];
+    return library.series.filter((s) => {
+      const adult =
+        Boolean(s.isAdult) || isAdultLabel(s.categoryName) || isAdultLabel(s.name);
+      if (!settings.showAdultCategories && adult) return false;
+      if (!matchesCountryFilter(settings.preferredCountry, s.categoryName, s.name)) {
+        return false;
+      }
+      return matchesLanguageFilter(
+        settings.preferredLanguage,
+        s.categoryName,
+        s.name
+      );
+    });
+  }, [library, settings.showAdultCategories, settings.preferredLanguage, settings.preferredCountry]);
+
   const categories = useMemo(() => {
     if (!library) return [];
-    return library.seriesCategories.filter(
-      (c) => settings.showAdultCategories || !c.isAdult
-    );
-  }, [library, settings.showAdultCategories]);
+    const counts = new Map<string, number>();
+    for (const s of languageSeries) {
+      counts.set(s.categoryId, (counts.get(s.categoryId) || 0) + 1);
+    }
+    const isFiltered =
+      settings.preferredLanguage !== 'all' || settings.preferredCountry !== 'all';
+    return library.seriesCategories
+      .filter(
+        (c) =>
+          (settings.showAdultCategories || (!c.isAdult && !isAdultLabel(c.name))) &&
+          (!isFiltered || counts.has(c.id))
+      )
+      .map((c) => ({
+        ...c,
+        count: counts.get(c.id) ?? c.count,
+      }));
+  }, [library, languageSeries, settings.showAdultCategories, settings.preferredLanguage, settings.preferredCountry]);
 
   const filteredSeries = useMemo(() => {
-    if (!library) return [];
     const q = searchQuery.trim().toLowerCase();
-    return library.series.filter((s) => {
-      if (!settings.showAdultCategories && s.isAdult) return false;
+    return languageSeries.filter((s) => {
       if (selectedCat === 'favorites' && !favorites.includes(s.id)) return false;
       if (selectedCat !== 'all' && selectedCat !== 'favorites' && s.categoryId !== selectedCat) {
         return false;
@@ -60,7 +102,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       if (q && !s.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [library, selectedCat, searchQuery, favorites, settings.showAdultCategories]);
+  }, [languageSeries, selectedCat, searchQuery, favorites]);
 
   const openSeriesDetail = async (show: SeriesShow) => {
     setActiveShow(show);
@@ -97,6 +139,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
                 plot: details.plot || prev.plot,
                 cast: details.cast || prev.cast,
                 genre: details.genre || prev.genre,
+                youtubeTrailer: details.youtubeTrailer || prev.youtubeTrailer,
               }
             : prev
         );
@@ -110,21 +153,31 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
 
   if (!playlist || !library) {
     return (
-      <div className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-xl flex-col items-center justify-center px-6 text-center">
-        <Clapperboard className="h-12 w-12 text-slate-500" />
-        <h1 className="mt-4 font-display text-2xl font-bold text-white">
-          No Series Library Loaded
-        </h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Connect an Xtream Codes account or load the public demo streams to browse multi-season Series.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenPlaylists}
-          className="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
-        >
-          Configure Playlist
-        </button>
+      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
+        <div className="relative flex min-h-[360px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#0E1422] px-6 text-center">
+          <img
+            src={seriesDramaImg}
+            alt="Television series soundstage"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090D16] via-[#090D16]/75 to-[#090D16]/60" />
+          <div className="relative z-10 flex flex-col items-center">
+            <Clapperboard className="h-12 w-12 text-blue-400" />
+            <h1 className="mt-4 font-display text-2xl font-bold text-white">
+              No Series Library Loaded
+            </h1>
+            <p className="mt-2 max-w-md text-sm text-slate-300">
+              Connect an Xtream Codes account or load the public demo streams to browse multi-season Series.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenPlaylists}
+              className="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              Configure Playlist
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -152,7 +205,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
             >
               <span>All Series</span>
               <span className="font-mono text-xs opacity-75 tabular-nums">
-                {library.series.length}
+                {languageSeries.length}
               </span>
             </button>
             <button
@@ -166,7 +219,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
             >
               <span>Favorites</span>
               <span className="font-mono text-xs opacity-75 tabular-nums">
-                {library.series.filter((s) => favorites.includes(s.id)).length}
+                {languageSeries.filter((s) => favorites.includes(s.id)).length}
               </span>
             </button>
             <div className="my-2 border-t border-white/10" />
@@ -191,6 +244,28 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         </aside>
 
         <section className="lg:col-span-9">
+          <div className="relative mb-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0E1422] px-6 py-5">
+            <img
+              src={seriesDramaImg}
+              alt="Television series soundstage"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090D16] via-[#090D16]/75 to-transparent" />
+            <div className="relative z-10 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                  Seasons · Episodes · Trailers
+                </div>
+                <h2 className="mt-0.5 font-display text-2xl font-bold text-white">
+                  TV Series Library
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate-300 tabular-nums">
+                {filteredSeries.length} Shows
+              </span>
+            </div>
+          </div>
+
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1 max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -202,9 +277,39 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
                 className="w-full rounded-lg border border-white/10 bg-[#0E1422] py-2 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
-            <span className="font-mono text-xs text-slate-400 tabular-nums">
-              {filteredSeries.length} Shows
-            </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                {filteredSeries.length} Shows
+              </span>
+              <CountrySelect
+                value={settings.preferredCountry}
+                onChange={(code) => {
+                  onChangeCountry(code);
+                  setSelectedCat('all');
+                }}
+                ariaLabel="Filter series country"
+                compact
+                className="bg-[#0E1422] border-white/10"
+              />
+              <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0E1422] px-2.5 py-1.5 text-xs text-slate-200 focus-within:border-blue-500">
+                <Globe className="h-3.5 w-3.5 text-blue-400 shrink-0" />
+                <select
+                  value={settings.preferredLanguage}
+                  onChange={(e) => {
+                    onChangeLanguage(e.target.value);
+                    setSelectedCat('all');
+                  }}
+                  aria-label="Filter series language"
+                  className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
+                >
+                  {SUPPORTED_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code} className="bg-[#0E1422] text-white">
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
 
           {displayed.length === 0 ? (
@@ -282,67 +387,91 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
               <X className="h-4 w-4" />
             </button>
 
-            <div className="grid grid-cols-1 gap-5 border-b border-white/10 p-6 sm:grid-cols-12">
-              <div className="sm:col-span-3">
-                <div className="aspect-[2/3] overflow-hidden rounded-xl border border-white/10 bg-[#151E33]">
-                  <MediaArtwork
-                    src={activeShow.cover}
-                    alt={activeShow.name}
-                    variant="poster"
-                    className="h-full w-full object-cover"
-                  />
+            <div className="flex-1 overflow-y-auto">
+              <div className="grid grid-cols-1 gap-5 border-b border-white/10 p-6 sm:grid-cols-12">
+                <div className="sm:col-span-3">
+                  <div className="aspect-[2/3] overflow-hidden rounded-xl border border-white/10 bg-[#151E33]">
+                    <MediaArtwork
+                      src={activeShow.cover}
+                      alt={activeShow.name}
+                      variant="poster"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
                 </div>
-              </div>
-              <div className="sm:col-span-9 flex flex-col justify-between">
-                <div>
-                  <h2 className="pr-8 font-display text-2xl font-bold text-white">
-                    {activeShow.name}
-                  </h2>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
-                    <span>{activeShow.categoryName}</span>
-                    {activeShow.year && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{activeShow.year}</span>
-                      </>
-                    )}
-                    {activeShow.genre && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{activeShow.genre}</span>
-                      </>
+                <div className="sm:col-span-9 flex flex-col justify-between">
+                  <div>
+                    <h2 className="pr-8 font-display text-2xl font-bold text-white">
+                      {activeShow.name}
+                    </h2>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
+                      <span>{activeShow.categoryName}</span>
+                      {activeShow.year && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{activeShow.year}</span>
+                        </>
+                      )}
+                      {activeShow.genre && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{activeShow.genre}</span>
+                        </>
+                      )}
+                    </div>
+                    {activeShow.plot && (
+                      <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-slate-300">
+                        {activeShow.plot}
+                      </p>
                     )}
                   </div>
-                  {activeShow.plot && (
-                    <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-slate-300">
-                      {activeShow.plot}
-                    </p>
-                  )}
-                </div>
 
-                <div className="mt-4 flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onToggleFavorite(activeShow.id)}
-                    className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10"
-                  >
-                    <Heart
-                      className={`h-3.5 w-3.5 ${
-                        favorites.includes(activeShow.id)
-                          ? 'fill-amber-400 text-amber-400'
-                          : ''
-                      }`}
-                    />
-                    <span>
-                      {favorites.includes(activeShow.id) ? 'Favorited' : 'Add Favorite'}
-                    </span>
-                  </button>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTrailerTarget({
+                          title: activeShow.name,
+                          youtubeTrailer: activeShow.youtubeTrailer,
+                        })
+                      }
+                      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                    >
+                      <Film className="h-3.5 w-3.5" />
+                      <span>Expand Trailer</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavorite(activeShow.id)}
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10"
+                    >
+                      <Heart
+                        className={`h-3.5 w-3.5 ${
+                          favorites.includes(activeShow.id)
+                            ? 'fill-amber-400 text-amber-400'
+                            : ''
+                        }`}
+                      />
+                      <span>
+                        {favorites.includes(activeShow.id) ? 'Favorited' : 'Add Favorite'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Season Tabs + Episodes List */}
-            <div className="flex-1 overflow-y-auto p-6">
+              {/* Embedded Series Trailer */}
+              <div className="border-b border-white/10 px-6 py-5">
+                <InlineTrailerPlayer
+                  title={activeShow.name}
+                  mediaType="series"
+                  youtubeTrailer={activeShow.youtubeTrailer}
+                />
+              </div>
+
+              {/* Season Tabs + Episodes List */}
+              <div className="p-6">
               {loadingEpisodes ? (
                 <div className="flex items-center justify-center py-12 text-sm text-slate-400">
                   <RefreshCw className="mr-2 h-4 w-4 animate-spin text-blue-400" />
@@ -415,9 +544,19 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
                   </div>
                 </>
               )}
+              </div>
             </div>
           </div>
         </div>
+      )}
+
+      {trailerTarget && (
+        <TrailerModal
+          title={trailerTarget.title}
+          mediaType="series"
+          youtubeTrailer={trailerTarget.youtubeTrailer}
+          onClose={() => setTrailerTarget(null)}
+        />
       )}
     </div>
   );

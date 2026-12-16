@@ -4,12 +4,14 @@ import {
   PlaylistLibraryData,
   WatchHistoryItem,
 } from '../types/iptv';
+import { isAdultLabel } from '../utils/xtreamClient';
 import { MediaArtwork } from './MediaArtwork';
 
 interface FavoritesViewProps {
   library: PlaylistLibraryData | null;
   favorites: string[];
   history: WatchHistoryItem[];
+  showAdult: boolean;
   onToggleFavorite: (id: string) => void;
   onPlayHistory: (item: WatchHistoryItem) => void;
   onClearHistory: () => void;
@@ -19,6 +21,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
   library,
   favorites,
   history,
+  showAdult,
   onToggleFavorite,
   onPlayHistory,
   onClearHistory,
@@ -26,9 +29,21 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
   const [tab, setTab] = useState<'favorites' | 'history'>('favorites');
 
   const favChannels =
-    library?.liveChannels.filter((c) => favorites.includes(c.id)) || [];
+    library?.liveChannels.filter((c) => {
+      if (!favorites.includes(c.id)) return false;
+      const adult = Boolean(c.isAdult) || isAdultLabel(c.categoryName) || isAdultLabel(c.name);
+      return showAdult || !adult;
+    }) || [];
   const favMovies =
-    library?.movies.filter((m) => favorites.includes(m.id)) || [];
+    library?.movies.filter((m) => {
+      if (!favorites.includes(m.id)) return false;
+      const adult = Boolean(m.isAdult) || isAdultLabel(m.categoryName) || isAdultLabel(m.name);
+      return showAdult || !adult;
+    }) || [];
+  const visibleHistory = history.filter((item) => {
+    if (showAdult) return true;
+    return !isAdultLabel(item.title) && !isAdultLabel(item.subtitle || '');
+  });
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
@@ -65,7 +80,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             }`}
           >
             <Clock className="h-4 w-4" />
-            <span>History ({history.length})</span>
+            <span>History ({visibleHistory.length})</span>
           </button>
         </div>
       </div>
@@ -177,7 +192,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             ))}
           </div>
         )
-      ) : history.length === 0 ? (
+      ) : visibleHistory.length === 0 ? (
         <div className="flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#0E1422] px-6 text-center">
           <Clock className="h-9 w-9 text-slate-500" />
           <p className="mt-3 text-sm font-medium text-white">No watch history yet</p>
@@ -198,7 +213,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             </button>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {history.map((item) => (
+            {visibleHistory.map((item) => (
               <button
                 key={`${item.id}-${item.watchedAt}`}
                 type="button"

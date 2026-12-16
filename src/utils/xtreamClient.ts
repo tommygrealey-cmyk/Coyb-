@@ -23,8 +23,10 @@ function normalizeServerBase(serverUrl: string): string {
   return clean.replace(/\/+$/, '');
 }
 
-function isAdultName(name: string): boolean {
-  return /\b(adult|xxx|18\+|porn|erotic)\b/i.test(name);
+export function isAdultLabel(name: string): boolean {
+  return /(?:^|[\s|:/[\]()_.,-])(adults?|xxx|18\+|\+18|porn|erotic|nsfw|x-rated|for\s+adults|brazzers|hustler|penthouse|dorcel|redlight|hentai)(?:$|[\s|:/[\]()_.,-])/i.test(
+    name
+  );
 }
 
 async function callXtreamApi<T>(
@@ -170,17 +172,18 @@ export async function authenticateAndFetchXtream(
       const sid = String(s.stream_id ?? idx);
       const m3u8Url = `${base}/live/${user}/${pass}/${sid}.m3u8`;
       const tsUrl = `${base}/live/${user}/${pass}/${sid}.ts`;
+      const chName = s.name || `Channel ${idx + 1}`;
       return {
         id: `${playlistId}-live-${sid}`,
         num: s.num || idx + 1,
-        name: s.name || `Channel ${idx + 1}`,
+        name: chName,
         streamUrl: liveFormat === 'ts' ? tsUrl : m3u8Url,
         tsFallbackUrl: liveFormat === 'ts' ? m3u8Url : tsUrl,
         logo: s.stream_icon || undefined,
         categoryId: catId,
         categoryName: catName,
         epgChannelId: s.epg_channel_id || sid,
-        isAdult: Number(s.is_adult) === 1 || isAdultName(catName),
+        isAdult: Number(s.is_adult) === 1 || isAdultLabel(catName) || isAdultLabel(chName),
       };
     }
   );
@@ -193,7 +196,7 @@ export async function authenticateAndFetchXtream(
         name: c.category_name,
         type: 'live' as const,
         count: liveCatCounts.get(id) || 0,
-        isAdult: isAdultName(c.category_name),
+        isAdult: isAdultLabel(c.category_name),
       };
     })
     .filter((c) => c.count > 0);
@@ -210,16 +213,17 @@ export async function authenticateAndFetchXtream(
     movieCatCounts.set(catId, (movieCatCounts.get(catId) || 0) + 1);
     const sid = String(m.stream_id ?? idx);
     const ext = m.container_extension || 'mp4';
+    const movieName = m.name || `Movie ${idx + 1}`;
     return {
       id: sid,
-      name: m.name || `Movie ${idx + 1}`,
+      name: movieName,
       streamUrl: `${base}/movie/${user}/${pass}/${sid}.${ext}`,
       poster: m.stream_icon || undefined,
       categoryId: catId,
       categoryName: catName,
       rating: m.rating ? String(m.rating) : undefined,
       containerExtension: ext,
-      isAdult: Number(m.is_adult) === 1 || isAdultName(catName),
+      isAdult: Number(m.is_adult) === 1 || isAdultLabel(catName) || isAdultLabel(movieName),
     };
   });
 
@@ -231,7 +235,7 @@ export async function authenticateAndFetchXtream(
         name: c.category_name,
         type: 'movie' as const,
         count: movieCatCounts.get(id) || 0,
-        isAdult: isAdultName(c.category_name),
+        isAdult: isAdultLabel(c.category_name),
       };
     })
     .filter((c) => c.count > 0);
@@ -248,9 +252,10 @@ export async function authenticateAndFetchXtream(
     seriesCatCounts.set(catId, (seriesCatCounts.get(catId) || 0) + 1);
     const sid = String(s.series_id ?? idx);
     const yearMatch = s.releaseDate?.match(/\d{4}/);
+    const showName = s.name || `Series ${idx + 1}`;
     return {
       id: sid,
-      name: s.name || `Series ${idx + 1}`,
+      name: showName,
       cover: s.cover || undefined,
       categoryId: catId,
       categoryName: catName,
@@ -259,7 +264,7 @@ export async function authenticateAndFetchXtream(
       plot: s.plot || undefined,
       genre: s.genre || undefined,
       cast: s.cast || undefined,
-      isAdult: isAdultName(catName),
+      isAdult: isAdultLabel(catName) || isAdultLabel(showName),
     };
   });
 
@@ -271,7 +276,7 @@ export async function authenticateAndFetchXtream(
         name: c.category_name,
         type: 'series' as const,
         count: seriesCatCounts.get(id) || 0,
-        isAdult: isAdultName(c.category_name),
+        isAdult: isAdultLabel(c.category_name),
       };
     })
     .filter((c) => c.count > 0);
@@ -280,6 +285,7 @@ export async function authenticateAndFetchXtream(
     userInfo,
     library: {
       playlistId,
+      epgUrl: `${base}/xmltv.php?username=${user}&password=${pass}`,
       liveCategories,
       liveChannels,
       movieCategories,
@@ -298,6 +304,7 @@ export async function fetchXtreamSeriesDetails(
   plot?: string;
   cast?: string;
   genre?: string;
+  youtubeTrailer?: string;
 }> {
   const base = normalizeServerBase(creds.serverUrl);
   const user = encodeURIComponent(creds.username.trim());
@@ -308,6 +315,7 @@ export async function fetchXtreamSeriesDetails(
       plot?: string;
       cast?: string;
       genre?: string;
+      youtube_trailer?: string;
     };
     episodes?: Record<
       string,
@@ -357,6 +365,7 @@ export async function fetchXtreamSeriesDetails(
     plot: data?.info?.plot,
     cast: data?.info?.cast,
     genre: data?.info?.genre,
+    youtubeTrailer: data?.info?.youtube_trailer || undefined,
   };
 }
 
@@ -370,6 +379,7 @@ export async function fetchXtreamVodDetails(
   genre?: string;
   duration?: string;
   year?: string;
+  youtubeTrailer?: string;
 }> {
   interface RawVodInfo {
     info?: {
@@ -379,6 +389,7 @@ export async function fetchXtreamVodDetails(
       genre?: string;
       duration?: string;
       releasedate?: string;
+      youtube_trailer?: string;
     };
   }
   const data = await callXtreamApi<RawVodInfo>(creds, 'get_vod_info', { vod_id: vodId });
@@ -390,6 +401,7 @@ export async function fetchXtreamVodDetails(
     genre: data?.info?.genre,
     duration: data?.info?.duration,
     year: yearMatch ? yearMatch[0] : undefined,
+    youtubeTrailer: data?.info?.youtube_trailer || undefined,
   };
 }
 
@@ -406,27 +418,35 @@ export async function fetchXtreamShortEpg(
   creds: XtreamCredentials,
   streamId: string
 ): Promise<EpgListing[]> {
+  interface RawEpgItem {
+    id?: string;
+    title?: string;
+    description?: string;
+    start?: string;
+    end?: string;
+    start_timestamp?: string | number;
+    stop_timestamp?: string | number;
+  }
   interface RawEpgResponse {
-    epg_listings?: Array<{
-      id?: string;
-      title?: string;
-      description?: string;
-      start?: string;
-      end?: string;
-      start_timestamp?: string | number;
-      stop_timestamp?: string | number;
-    }>;
+    epg_listings?: RawEpgItem[];
   }
 
   const rawId = streamId.split('-live-').pop() || streamId;
-  const data = await callXtreamApi<RawEpgResponse>(creds, 'get_short_epg', {
+  let data = await callXtreamApi<RawEpgResponse>(creds, 'get_short_epg', {
     stream_id: rawId,
-    limit: '6',
-  });
+    limit: '10',
+  }).catch(() => ({ epg_listings: [] }));
+
+  if (!Array.isArray(data?.epg_listings) || data.epg_listings.length === 0) {
+    data = await callXtreamApi<RawEpgResponse>(creds, 'get_simple_data_table', {
+      stream_id: rawId,
+    }).catch(() => ({ epg_listings: [] }));
+  }
 
   if (!Array.isArray(data?.epg_listings)) return [];
 
-  return data.epg_listings.map((item, idx) => ({
+  const nowSec = Math.floor(Date.now() / 1000);
+  const mapped = data.epg_listings.map((item, idx) => ({
     id: item.id || String(idx),
     title: item.title ? decodeBase64Safe(item.title) : 'Scheduled Program',
     description: item.description ? decodeBase64Safe(item.description) : '',
@@ -435,4 +455,49 @@ export async function fetchXtreamShortEpg(
     startTimestamp: Number(item.start_timestamp || 0),
     stopTimestamp: Number(item.stop_timestamp || 0),
   }));
+
+  // Keep currently airing and upcoming programs
+  const upcoming = mapped.filter(
+    (p) => !p.stopTimestamp || p.stopTimestamp > nowSec - 60
+  );
+  return (upcoming.length > 0 ? upcoming : mapped).slice(0, 8);
+}
+
+export async function fetchXmltvEpgWithStats(
+  epgUrl: string,
+  channelIds: string[],
+  usePublicFallback = true
+): Promise<{
+  programmes: Record<string, EpgListing[]>;
+  totalChannelsWithEpg: number;
+  matchedCount: number;
+}> {
+  const res = await fetch('/api/proxy/epg', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: epgUrl || undefined, channelIds, usePublicFallback }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    programmes?: Record<string, EpgListing[]>;
+    totalChannelsWithEpg?: number;
+    matchedCount?: number;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load XMLTV EPG feed');
+  }
+  return {
+    programmes: data.programmes || {},
+    totalChannelsWithEpg: data.totalChannelsWithEpg || 0,
+    matchedCount: data.matchedCount || 0,
+  };
+}
+
+export async function fetchXmltvEpg(
+  epgUrl: string,
+  channelIds: string[],
+  usePublicFallback = true
+): Promise<Record<string, EpgListing[]>> {
+  const { programmes } = await fetchXmltvEpgWithStats(epgUrl, channelIds, usePublicFallback);
+  return programmes;
 }

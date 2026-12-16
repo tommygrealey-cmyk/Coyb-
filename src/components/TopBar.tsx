@@ -11,9 +11,14 @@ interface TopBarProps {
 const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
   { id: 'home', label: 'Home' },
   { id: 'live', label: 'Live TV' },
+  { id: 'sports', label: 'Sports' },
   { id: 'movies', label: 'Movies' },
+  { id: 'classics', label: '80s & 90s' },
+  { id: 'uk-players', label: 'BBC & ITVX' },
   { id: 'series', label: 'Series' },
-  { id: 'playlists', label: 'Playlists' },
+  { id: 'subtitles', label: 'Subtitles' },
+  { id: 'music', label: 'Music' },
+  { id: 'games', label: 'Games' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -25,7 +30,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0A0E18]/95 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -36,7 +41,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
 
         {/* Zone 2: Clean Single-Line Navigation Links */}
-        <nav className="hidden md:flex items-center gap-7" aria-label="Primary navigation">
+        <nav className="hidden lg:flex items-center gap-3 xl:gap-4" aria-label="Primary navigation">
           {NAV_ITEMS.map((item) => {
             const isActive = activeSection === item.id;
             return (
@@ -73,7 +78,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="inline-flex md:hidden items-center justify-center rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/5 hover:text-white"
+            className="inline-flex lg:hidden items-center justify-center rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/5 hover:text-white"
             aria-label="Toggle navigation menu"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -84,7 +89,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Mobile Drawer */}
       {mobileOpen && (
         <nav
-          className="border-t border-white/10 bg-[#0D1220] px-4 py-3 md:hidden"
+          className="border-t border-white/10 bg-[#0D1220] px-4 py-3 lg:hidden"
           aria-label="Mobile navigation"
         >
           <div className="flex flex-col gap-1">

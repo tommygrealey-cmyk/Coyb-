@@ -1,22 +1,31 @@
 import React, { useMemo, useState } from 'react';
-import { Film, Heart, Play, Search, X } from 'lucide-react';
+import { Clapperboard, Film, Globe, Heart, Play, Search, Sparkles, X } from 'lucide-react';
 import {
   PlayerSettings,
   PlaylistAccount,
   PlaylistLibraryData,
   VodMovie,
 } from '../types/iptv';
-import { fetchXtreamVodDetails } from '../utils/xtreamClient';
+import { matchesCountryFilter } from '../utils/countryFilter';
+import { matchesLanguageFilter, SUPPORTED_LANGUAGES } from '../utils/languageFilter';
+import { fetchXtreamVodDetails, isAdultLabel } from '../utils/xtreamClient';
+import { CountrySelect } from './CountrySelect';
 import { MediaArtwork } from './MediaArtwork';
+import { InlineTrailerPlayer } from './InlineTrailerPlayer';
+import { TrailerModal } from './TrailerModal';
+import moviesCinemaImg from '../assets/images/movies_cinema_hero_1797231869450.jpg';
 
 interface VodMoviesViewProps {
   playlist: PlaylistAccount | null;
   library: PlaylistLibraryData | null;
   favorites: string[];
   settings: PlayerSettings;
+  onChangeLanguage: (languageCode: string) => void;
+  onChangeCountry: (countryCode: string) => void;
   onToggleFavorite: (id: string) => void;
   onPlayMovie: (movie: VodMovie) => void;
   onOpenPlaylists: () => void;
+  onNavigateClassics?: () => void;
 }
 
 export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
@@ -24,15 +33,22 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
   library,
   favorites,
   settings,
+  onChangeLanguage,
+  onChangeCountry,
   onToggleFavorite,
   onPlayMovie,
   onOpenPlaylists,
+  onNavigateClassics,
 }) => {
   const [selectedCat, setSelectedCat] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'default' | 'alpha' | 'rating'>('default');
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [activeMovie, setActiveMovie] = useState<VodMovie | null>(null);
+  const [trailerTarget, setTrailerTarget] = useState<{
+    title: string;
+    youtubeTrailer?: string;
+  } | null>(null);
   const [extraInfo, setExtraInfo] = useState<{
     plot?: string;
     cast?: string;
@@ -40,20 +56,49 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
     genre?: string;
     duration?: string;
     year?: string;
+    youtubeTrailer?: string;
   } | null>(null);
+
+  const languageMovies = useMemo(() => {
+    if (!library) return [];
+    return library.movies.filter((m) => {
+      const adult =
+        Boolean(m.isAdult) || isAdultLabel(m.categoryName) || isAdultLabel(m.name);
+      if (!settings.showAdultCategories && adult) return false;
+      if (!matchesCountryFilter(settings.preferredCountry, m.categoryName, m.name)) {
+        return false;
+      }
+      return matchesLanguageFilter(
+        settings.preferredLanguage,
+        m.categoryName,
+        m.name
+      );
+    });
+  }, [library, settings.showAdultCategories, settings.preferredLanguage, settings.preferredCountry]);
 
   const categories = useMemo(() => {
     if (!library) return [];
-    return library.movieCategories.filter(
-      (c) => settings.showAdultCategories || !c.isAdult
-    );
-  }, [library, settings.showAdultCategories]);
+    const counts = new Map<string, number>();
+    for (const m of languageMovies) {
+      counts.set(m.categoryId, (counts.get(m.categoryId) || 0) + 1);
+    }
+    const isFiltered =
+      settings.preferredLanguage !== 'all' || settings.preferredCountry !== 'all';
+    return library.movieCategories
+      .filter(
+        (c) =>
+          (settings.showAdultCategories || (!c.isAdult && !isAdultLabel(c.name))) &&
+          (!isFiltered || counts.has(c.id))
+      )
+      .map((c) => ({
+        ...c,
+        count: counts.get(c.id) ?? c.count,
+      }));
+  }, [library, languageMovies, settings.showAdultCategories, settings.preferredLanguage, settings.preferredCountry]);
 
   const filteredMovies = useMemo(() => {
-    if (!library) return [];
     const q = searchQuery.trim().toLowerCase();
-    const list = library.movies.filter((m) => {
-      if (!settings.showAdultCategories && m.isAdult) return false;
+    const list = languageMovies.filter((m) => {
       if (selectedCat === 'favorites' && !favorites.includes(m.id)) return false;
       if (selectedCat !== 'all' && selectedCat !== 'favorites' && m.categoryId !== selectedCat) {
         return false;
@@ -71,7 +116,7 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
       );
     }
     return list;
-  }, [library, selectedCat, searchQuery, sortBy, favorites, settings.showAdultCategories]);
+  }, [languageMovies, selectedCat, searchQuery, sortBy, favorites]);
 
   const openMovieDetail = async (movie: VodMovie) => {
     setActiveMovie(movie);
@@ -100,21 +145,31 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
 
   if (!playlist || !library) {
     return (
-      <div className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-xl flex-col items-center justify-center px-6 text-center">
-        <Film className="h-12 w-12 text-slate-500" />
-        <h1 className="mt-4 font-display text-2xl font-bold text-white">
-          No Movies Library Loaded
-        </h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Add an Xtream Codes account, M3U playlist with VOD links, or load the public demo streams.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenPlaylists}
-          className="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
-        >
-          Configure Playlist
-        </button>
+      <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
+        <div className="relative flex min-h-[360px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#0E1422] px-6 text-center">
+          <img
+            src={moviesCinemaImg}
+            alt="Cinema theater screen"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090D16] via-[#090D16]/75 to-[#090D16]/60" />
+          <div className="relative z-10 flex flex-col items-center">
+            <Film className="h-12 w-12 text-blue-400" />
+            <h1 className="mt-4 font-display text-2xl font-bold text-white">
+              No Movies Library Loaded
+            </h1>
+            <p className="mt-2 max-w-md text-sm text-slate-300">
+              Add an Xtream Codes account, M3U playlist with VOD links, or load the public demo streams.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenPlaylists}
+              className="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              Configure Playlist
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -141,7 +196,7 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
             >
               <span>All Movies</span>
               <span className="font-mono text-xs opacity-75 tabular-nums">
-                {library.movies.length}
+                {languageMovies.length}
               </span>
             </button>
             <button
@@ -155,9 +210,24 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
             >
               <span>Favorites</span>
               <span className="font-mono text-xs opacity-75 tabular-nums">
-                {library.movies.filter((m) => favorites.includes(m.id)).length}
+                {languageMovies.filter((m) => favorites.includes(m.id)).length}
               </span>
             </button>
+            {onNavigateClassics && (
+              <button
+                type="button"
+                onClick={onNavigateClassics}
+                className="mt-1 flex w-full items-center justify-between rounded-lg border border-fuchsia-500/30 bg-fuchsia-950/30 px-3 py-2 text-left text-sm text-fuchsia-200 transition-colors hover:border-fuchsia-400 hover:bg-fuchsia-950/60"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-fuchsia-400" />
+                  <span>80s &amp; 90s Classics</span>
+                </span>
+                <span className="font-mono text-xs text-fuchsia-300 tabular-nums">
+                  Vault
+                </span>
+              </button>
+            )}
             <div className="my-2 border-t border-white/10" />
             {categories.map((cat) => (
               <button
@@ -181,6 +251,28 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
 
         {/* Movies Grid */}
         <section className="lg:col-span-9">
+          <div className="relative mb-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0E1422] px-6 py-5">
+            <img
+              src={moviesCinemaImg}
+              alt="Cinema theater atmosphere"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090D16] via-[#090D16]/75 to-transparent" />
+            <div className="relative z-10 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-blue-300">
+                  Cinema On Demand &amp; Trailers
+                </div>
+                <h2 className="mt-0.5 font-display text-2xl font-bold text-white">
+                  Movies Library
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate-300 tabular-nums">
+                {filteredMovies.length} Titles
+              </span>
+            </div>
+          </div>
+
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1 max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -193,10 +285,38 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="font-mono text-xs text-slate-400 tabular-nums">
                 {filteredMovies.length} Titles
               </span>
+              <CountrySelect
+                value={settings.preferredCountry}
+                onChange={(code) => {
+                  onChangeCountry(code);
+                  setSelectedCat('all');
+                }}
+                ariaLabel="Filter movies country"
+                compact
+                className="bg-[#0E1422] border-white/10"
+              />
+              <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0E1422] px-2.5 py-1.5 text-xs text-slate-200 focus-within:border-blue-500">
+                <Globe className="h-3.5 w-3.5 text-blue-400 shrink-0" />
+                <select
+                  value={settings.preferredLanguage}
+                  onChange={(e) => {
+                    onChangeLanguage(e.target.value);
+                    setSelectedCat('all');
+                  }}
+                  aria-label="Filter movies language"
+                  className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
+                >
+                  {SUPPORTED_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code} className="bg-[#0E1422] text-white">
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'default' | 'alpha' | 'rating')}
@@ -272,18 +392,18 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
         </section>
       </div>
 
-      {/* Movie Detail Modal */}
+      {/* Movie Detail Modal with Auto-Loaded Trailer */}
       {activeMovie && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-white/15 bg-[#0F1524] shadow-2xl">
+          <div className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/15 bg-[#0F1524] shadow-2xl">
             <button
               type="button"
               onClick={() => setActiveMovie(null)}
-              className="absolute right-4 top-4 rounded-lg border border-white/10 bg-black/40 p-2 text-slate-300 hover:text-white"
+              className="absolute right-4 top-4 z-10 rounded-lg border border-white/10 bg-black/50 p-2 text-slate-300 hover:text-white"
               aria-label="Close movie details"
             >
               <X className="h-4 w-4" />
@@ -358,6 +478,21 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
 
                   <button
                     type="button"
+                    onClick={() =>
+                      setTrailerTarget({
+                        title: activeMovie.name,
+                        youtubeTrailer:
+                          extraInfo?.youtubeTrailer || activeMovie.youtubeTrailer,
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-white/10"
+                  >
+                    <Clapperboard className="h-4 w-4 text-blue-400" />
+                    <span>Expand Trailer</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onToggleFavorite(activeMovie.id)}
                     className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-white/10"
                   >
@@ -375,8 +510,25 @@ export const VodMoviesView: React.FC<VodMoviesViewProps> = ({
                 </div>
               </div>
             </div>
+
+            <div className="border-t border-white/10 px-6 pb-6 pt-5">
+              <InlineTrailerPlayer
+                title={activeMovie.name}
+                mediaType="movie"
+                youtubeTrailer={extraInfo?.youtubeTrailer || activeMovie.youtubeTrailer}
+              />
+            </div>
           </div>
         </div>
+      )}
+
+      {trailerTarget && (
+        <TrailerModal
+          title={trailerTarget.title}
+          mediaType="movie"
+          youtubeTrailer={trailerTarget.youtubeTrailer}
+          onClose={() => setTrailerTarget(null)}
+        />
       )}
     </div>
   );

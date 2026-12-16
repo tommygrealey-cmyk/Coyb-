@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   AlertTriangle,
+  Captions,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Maximize2,
   Minimize2,
   Pause,
@@ -12,16 +14,29 @@ import {
   RefreshCw,
   Shield,
   SkipForward,
+  Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { ActiveMediaPlayback, PlayerSettings } from '../types/iptv';
+import {
+  ActiveMediaPlayback,
+  ActiveSubtitleTrack,
+  PlayerSettings,
+  SubtitleTrackOption,
+} from '../types/iptv';
+import { SUPPORTED_LANGUAGES } from '../utils/languageFilter';
+import {
+  findActiveSubtitleCue,
+  parseSubtitleContent,
+} from '../utils/subtitleParser';
 
 interface VideoPlayerProps {
   media: ActiveMediaPlayback;
   settings: PlayerSettings;
   isFullscreenOverlay?: boolean;
+  activeSubtitle?: ActiveSubtitleTrack | null;
+  onUpdateSubtitle?: (next: ActiveSubtitleTrack | null) => void;
   onExpandTheater?: () => void;
   onClose?: () => void;
   onChannelStep?: (delta: number) => void;
@@ -42,6 +57,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   media,
   settings,
   isFullscreenOverlay = false,
+  activeSubtitle = null,
+  onUpdateSubtitle,
   onExpandTheater,
   onClose,
   onChannelStep,
@@ -49,6 +66,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const subFileRef = useRef<HTMLInputElement | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
@@ -76,6 +94,23 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const hideTimerRef = useRef<number | null>(null);
+
+  // In-player Subtitles & Sync drawer state
+  const [showSubDrawer, setShowSubDrawer] = useState(false);
+  const [subLang, setSubLang] = useState(
+    settings.preferredLanguage === 'all' ? 'en' : settings.preferredLanguage
+  );
+  const [subSearchQuery, setSubSearchQuery] = useState(media.title);
+  const [subTracks, setSubTracks] = useState<SubtitleTrackOption[]>([]);
+  const [subSearching, setSubSearching] = useState(false);
+  const [subError, setSubError] = useState<string | null>(null);
+  const [loadingTrackId, setLoadingTrackId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSubSearchQuery(media.title);
+    setSubTracks([]);
+    setSubError(null);
+  }, [media.id, media.title]);
 
   // Sync proxy preference when media changes
   useEffect(() => {
@@ -274,6 +309,117 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         ? 'object-fill'
         : 'object-contain';
 
+  const handleSearchSubtitles = async () => {
+    const clean = subSearchQuery.trim();
+    if (!clean) return;
+    setSubSearching(true);
+    setSubError(null);
+    try {
+      const typeParam = media.kind === 'series' ? 'series' : 'movie';
+      const params = new URLSearchParams({
+        title: clean,
+        type: typeParam,
+        lang: subLang,
+      });
+      const res = await fetch(`/api/subtitles/search?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Could not search subtitles.');
+      const list = Array.isArray(data.tracks) ? data.tracks : [];
+      setSubTracks(list);
+      if (list.length === 0) {
+        setSubError('No tracks found for that title. Try editing the title or upload an .SRT file.');
+      }
+    } catch (err) {
+      setSubError(err instanceof Error ? err.message : 'Subtitle search error.');
+    } finally {
+      setSubSearching(false);
+    }
+  };
+
+  const handleLoadOnlineTrack = async (track: SubtitleTrackOption) => {
+    if (!onUpdateSubtitle) return;
+    setLoadingTrackId(track.id);
+    setSubError(null);
+    try {
+      const res = await fetch('/api/subtitles/fetch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: track.downloadUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to download track.');
+      const cues = parseSubtitleContent(data.content || '');
+      if (cues.length === 0) throw new Error('Track has no valid dialogue cues.');
+      onUpdateSubtitle({
+        id: track.id,
+        title: media.title,
+        langLabel: track.langLabel,
+        fileName: track.fileName,
+        cues,
+        offsetSec: 0,
+        fpsScale: 1,
+      });
+    } catch (err) {
+      setSubError(err instanceof Error ? err.message : 'Could not load subtitle track.');
+    } finally {
+      setLoadingTrackId(null);
+    }
+  };
+
+  const handleUploadLocalSub = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onUpdateSubtitle) return;
+    try {
+      const text = await file.text();
+      const cues = parseSubtitleContent(text);
+      if (cues.length === 0) {
+        setSubError('Could not read cues from that .SRT/.VTT file.');
+        return;
+      }
+      setSubError(null);
+      onUpdateSubtitle({
+        id: `local-${Date.now()}`,
+        title: media.title,
+        langLabel: 'Custom File',
+        fileName: file.name,
+        cues,
+        offsetSec: 0,
+        fpsScale: 1,
+      });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const snapNextCueToTalkingNow = () => {
+    if (!activeSubtitle || !onUpdateSubtitle || activeSubtitle.cues.length === 0) return;
+    const targetCueTime =
+      (currentTime - activeSubtitle.offsetSec) / (activeSubtitle.fpsScale || 1);
+    const nearestCue =
+      activeSubtitle.cues.find((c) => c.endSec >= targetCueTime - 2) ||
+      activeSubtitle.cues[0];
+    const newOffset = Number(
+      (currentTime - nearestCue.startSec * (activeSubtitle.fpsScale || 1)).toFixed(2)
+    );
+    onUpdateSubtitle({ ...activeSubtitle, offsetSec: newOffset });
+  };
+
+  const activeCue = activeSubtitle
+    ? findActiveSubtitleCue(
+        activeSubtitle.cues,
+        currentTime,
+        activeSubtitle.offsetSec,
+        activeSubtitle.fpsScale
+      )
+    : null;
+
+  const subFontClass =
+    settings.subtitleFontSize === 'small'
+      ? 'text-sm sm:text-base'
+      : settings.subtitleFontSize === 'large'
+        ? 'text-lg sm:text-2xl'
+        : 'text-base sm:text-xl';
+
   const isSeekable =
     media.kind !== 'live' && Number.isFinite(duration) && duration > 0;
 
@@ -323,6 +469,21 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         }}
         className={`h-full w-full cursor-pointer ${objectFitClass}`}
       />
+
+      {/* Synchronized Subtitles Overlay */}
+      {activeCue && (
+        <div
+          className={`pointer-events-none absolute inset-x-4 flex justify-center text-center transition-all duration-150 ${
+            showControls || !isPlaying ? 'bottom-24' : 'bottom-6'
+          }`}
+        >
+          <div
+            className={`max-w-3xl rounded-lg bg-black/80 px-4 py-1.5 font-medium leading-snug text-white shadow-lg whitespace-pre-line ${subFontClass}`}
+          >
+            {activeCue.text}
+          </div>
+        </div>
+      )}
 
       {/* Buffering Spinner */}
       {isBuffering && !errorText && (
@@ -512,6 +673,26 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {onUpdateSubtitle && (
+              <button
+                type="button"
+                onClick={() => setShowSubDrawer((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  activeSubtitle || showSubDrawer
+                    ? 'border-blue-500/60 bg-blue-600/30 text-blue-200'
+                    : 'border-white/15 bg-black/40 text-slate-200 hover:bg-white/15'
+                }`}
+                title="Select and sync subtitles with dialogue"
+              >
+                <Captions className="h-3.5 w-3.5" />
+                <span>
+                  {activeSubtitle
+                    ? `CC (${activeSubtitle.offsetSec >= 0 ? '+' : ''}${activeSubtitle.offsetSec.toFixed(1)}s)`
+                    : 'CC'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={cycleAspectRatio}
@@ -562,6 +743,151 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* In-Player Subtitles & Talking Sync Panel */}
+      {showSubDrawer && onUpdateSubtitle && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-16 right-4 z-30 w-[calc(100%-2rem)] max-w-md rounded-2xl border border-white/15 bg-[#0D1322]/95 p-4 text-left shadow-2xl backdrop-blur-md"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Captions className="h-4 w-4 text-blue-400" />
+              <span className="font-display text-sm font-semibold text-white">
+                Subtitles &amp; Talking Sync
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={subFileRef}
+                type="file"
+                accept=".srt,.vtt,.txt"
+                onChange={handleUploadLocalSub}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => subFileRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#090D16] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10"
+              >
+                <Upload className="h-3 w-3" />
+                <span>.SRT</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSubDrawer(false)}
+                className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Active Track Sync Bar */}
+          {activeSubtitle && (
+            <div className="mb-3 rounded-xl border border-blue-500/30 bg-[#090D16] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-white">
+                    {activeSubtitle.fileName}
+                  </div>
+                  <div className="text-[11px] text-slate-400 tabular-nums">
+                    {activeSubtitle.langLabel} · Offset{' '}
+                    <span className="font-mono text-blue-300">
+                      {activeSubtitle.offsetSec >= 0 ? '+' : ''}
+                      {activeSubtitle.offsetSec.toFixed(1)}s
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSubtitle(null)}
+                  className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+                >
+                  Off
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {[-0.5, -0.1, 0.1, 0.5].map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSubtitle({
+                        ...activeSubtitle,
+                        offsetSec: Number((activeSubtitle.offsetSec + delta).toFixed(2)),
+                      })
+                    }
+                    className="rounded border border-white/15 bg-[#0E1422] px-2 py-1 font-mono text-[11px] text-slate-200 hover:bg-white/10"
+                  >
+                    {delta > 0 ? `+${delta}s` : `${delta}s`}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={snapNextCueToTalkingNow}
+                  className="ml-auto rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500"
+                >
+                  Sync to Talking Now
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Quick Online Subtitle Search */}
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={subSearchQuery}
+              onChange={(e) => setSubSearchQuery(e.target.value)}
+              placeholder="Title..."
+              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#090D16] px-2.5 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+            />
+            <select
+              value={subLang}
+              onChange={(e) => setSubLang(e.target.value)}
+              aria-label="Subtitle language"
+              className="rounded-lg border border-white/15 bg-[#090D16] px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+            >
+              {SUPPORTED_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.shortLabel}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={subSearching}
+              onClick={handleSearchSubtitles}
+              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            >
+              {subSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Find'}
+            </button>
+          </div>
+
+          {subError && <p className="mt-2 text-[11px] text-amber-300">{subError}</p>}
+
+          {subTracks.length > 0 && (
+            <div className="mt-2.5 max-h-40 space-y-1.5 overflow-y-auto pr-1">
+              {subTracks.slice(0, 15).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  disabled={loadingTrackId === t.id}
+                  onClick={() => handleLoadOnlineTrack(t)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090D16] px-2.5 py-1.5 text-left text-xs hover:border-blue-500/50"
+                >
+                  <span className="truncate text-slate-200">{t.fileName}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-blue-300">
+                    {loadingTrackId === t.id ? '...' : t.langLabel}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

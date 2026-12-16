@@ -26,7 +26,7 @@ interface PlaylistManagerProps {
     username: string;
     password: string;
   }) => Promise<void>;
-  onAddM3uUrl: (payload: { name: string; url: string }) => Promise<void>;
+  onAddM3uUrl: (payload: { name: string; url: string; epgUrl?: string }) => Promise<void>;
   onAddM3uContent: (payload: { name: string; content: string }) => Promise<void>;
   onLoadDemo: () => Promise<void>;
   onSelectPlaylist: (id: string) => void;
@@ -59,6 +59,7 @@ export const PlaylistManager: React.FC<PlaylistManagerProps> = ({
   // M3U URL form state
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
+  const [m3uEpgUrl, setM3uEpgUrl] = useState('');
 
   // M3U File / Raw Paste state
   const [fileName, setFileName] = useState('');
@@ -86,9 +87,11 @@ export const PlaylistManager: React.FC<PlaylistManagerProps> = ({
     await onAddM3uUrl({
       name: m3uName.trim() || 'M3U Playlist',
       url: m3uUrl.trim(),
+      epgUrl: m3uEpgUrl.trim() || undefined,
     });
     setM3uName('');
     setM3uUrl('');
+    setM3uEpgUrl('');
   };
 
   const handleM3uTextSubmit = async (e: React.FormEvent) => {
@@ -292,6 +295,19 @@ export const PlaylistManager: React.FC<PlaylistManagerProps> = ({
                   value={m3uUrl}
                   onChange={(e) => setM3uUrl(e.target.value)}
                   placeholder="https://example.com/playlist.m3u"
+                  className="w-full rounded-lg border border-white/15 bg-[#090D16] px-3.5 py-2.5 font-mono text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-300">
+                  EPG XMLTV URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={m3uEpgUrl}
+                  onChange={(e) => setM3uEpgUrl(e.target.value)}
+                  placeholder="https://example.com/epg.xml.gz"
                   className="w-full rounded-lg border border-white/15 bg-[#090D16] px-3.5 py-2.5 font-mono text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
